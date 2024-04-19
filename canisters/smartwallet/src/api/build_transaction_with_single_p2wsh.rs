@@ -1,24 +1,48 @@
-use base::tx::RawTransactionInfo;
+use base::utils::{ic_caller, ic_time};
 use candid::Principal;
 
-use crate::domain::SelfCustodyKey;
+use crate::domain::{Metadata, RawWallet, SelfCustodyKey, TransactionLog};
 use crate::{domain::request::TransferRequest, error::WalletError};
 
-use super::{get_metadata, get_raw_wallet};
+use super::{append_transaction_log, get_raw_wallet, validate_owner};
 
-pub(super) async fn serve(
-    caller: Principal,
-    req: TransferRequest,
-) -> Result<RawTransactionInfo, WalletError> {
-    let metadata = get_metadata();
+pub(super) async fn serve(caller: Principal, req: TransferRequest) -> Result<String, WalletError> {
+    let metadata = validate_owner(caller)?;
 
-    // Check the caller is the owner
-    if caller != metadata.owner {
-        return Err(WalletError::UnAuthorized(caller.to_string()));
-    }
-
+    let wallet = get_raw_wallet_opt(&metadata, caller)?;
     let network = metadata.network;
+
+    let tx_req = req.validate_address(network)?;
+
+    // Log transfer info
+    let sender = ic_caller();
+    let send_time = ic_time();
+    let log = TransactionLog {
+        txs: req.txs,
+        sender,
+        send_time,
+    };
+
+    append_transaction_log(log)?;
+
+    // build transaction
+
     let key_id = metadata.ecdsa_key_id;
+
+    let tx_info =
+        base::utils::build_unsigned_transaction_auto(wallet.into(), tx_req, network).await?;
+
+    let tx_info =
+        base::utils::sign_transaction_single(tx_info, &[caller.as_slice().to_vec()], key_id)
+            .await?;
+
+    let txid = base::utils::send_transaction(&tx_info, network).await?;
+
+    Ok(txid.to_string())
+}
+
+fn get_raw_wallet_opt(metadata: &Metadata, caller: Principal) -> Result<RawWallet, WalletError> {
+    let network = metadata.network;
     let steward_canister = metadata.steward_canister;
     let wallet_key = SelfCustodyKey {
         network,
@@ -28,41 +52,5 @@ pub(super) async fn serve(
         address_type: base::domain::AddressType::P2wsh,
     };
 
-    let wallet_opt = get_raw_wallet(&wallet_key);
-
-    let wallet = if let Some(wallet) = wallet_opt {
-        wallet
-    } else {
-        return Err(WalletError::WalletNotFound(format!("{:?}", wallet_key)));
-    };
-
-    let receiver_addresses = req
-        .addresses
-        .as_slice()
-        .iter()
-        .map(|a| a.as_str())
-        .collect::<Vec<&str>>();
-
-    let mut tx_info = base::utils::build_unsigned_transaction_auto(
-        wallet.into(),
-        &req.amounts,
-        &receiver_addresses,
-        network,
-    )
-    .await;
-
-    tx_info = base::utils::sign_transaction(
-        tx_info?,
-        &[caller.as_slice().to_vec()],
-        key_id,
-        base::domain::MultiSigIndex::First,
-    )
-    .await;
-
-    // TODO: Log transactions
-    // STATE.with(|s| {
-    //     let mut state = s.borrow_mut();
-    //     state.transactions.push(tx_info.clone());
-    // });
-    tx_info.map(RawTransactionInfo::from).map_err(|e| e.into())
+    get_raw_wallet(&wallet_key).ok_or(WalletError::WalletNotFound(format!("{:?}", wallet_key)))
 }
