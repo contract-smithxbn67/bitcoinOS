@@ -29,7 +29,6 @@ pub struct State {
     pub wallets: RawWalletStable,
     #[serde(skip, default = "init_stable_transaction_log")]
     pub logs: TransactionLogStable,
-
     // pub ledger: TransactionLedgerStable,
 }
 
