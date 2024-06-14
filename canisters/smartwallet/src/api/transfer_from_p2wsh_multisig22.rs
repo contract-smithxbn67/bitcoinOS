@@ -1,21 +1,21 @@
 use ic_cdk::api::management_canister::bitcoin::BitcoinNetwork;
 use ic_cdk::api::management_canister::main::CanisterId;
-use wallet::domain::request::FinalizeRequest;
+use wallet::domain::request::{FinalizeRequest, TransferRequest};
 use wallet::domain::response::FinalizeTransactionResponse;
 use wallet::domain::MultiSigIndex;
 use wallet::tx::RawTransactionInfo;
 use wallet::tx::RecipientAmount;
-use wallet::utils::principal_to_derivation_path;
+use wallet::utils::{
+    principal_to_derivation_path, validate_recipient_amount_must_greater_than_1000,
+    validate_recipient_cnt_must_less_than_100,
+};
 
-use crate::domain::request::TransferRequest;
 use crate::domain::Metadata;
 use crate::error::WalletError;
 use crate::repositories;
 
 use super::append_transaction_log;
 use super::counter_increment_one;
-use super::validate_recipient_amount_must_greater_than_1000;
-use super::validate_recipient_cnt_must_less_than_100;
 
 pub(super) async fn serve(metadata: Metadata, req: TransferRequest) -> Result<String, WalletError> {
     validate_recipient_cnt_must_less_than_100(&req.txs)?;
